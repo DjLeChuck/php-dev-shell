@@ -102,6 +102,15 @@ default = php-dev-shell.lib.mkDevShell {
 };
 ```
 
+## Project-root `php.ini` override
+
+Mimicking [Symfony CLI](https://symfony.com/doc/current/setup/symfony_server.html)'s behavior: if the
+consumer project has its own `php.ini` at the root of its repository, it is automatically merged on top
+of the shell's `php.ini` (built from `extraPhpIni`/`extraPhpExtensions`) rather than replacing it — so a
+project can override a handful of directives (e.g. `xdebug.mode`, `memory_limit`) without repeating the
+whole ini block. No opt-in needed: just drop a `php.ini` next to the project's `flake.nix` and enter the
+shell.
+
 ## `lib.mkDevShell` parameters
 
 | Name                 | Role                                                                                             | Default                                                |

@@ -63,6 +63,15 @@
           shellHook = ''
             echo "PHP         ${phpEnv.version}"
             echo "Composer    ${phpEnv.packages.composer.version}"
+
+            # a php.ini at the consumer project's root, when present, is merged
+            # on top of the shell's own php.ini rather than replacing it.
+            # PHP_INI_SCAN_DIR scans both directories in order, and only the
+            # second one is project-controlled, so its directives are parsed
+            # last and win.
+            if [ -f "$PWD/php.ini" ]; then
+              export PHP_INI_SCAN_DIR="${phpEnv}/lib:$PWD"
+            fi
           ''
           + extraShellHook;
         };
