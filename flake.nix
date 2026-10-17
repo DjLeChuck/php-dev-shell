@@ -48,11 +48,30 @@
             extensions = { enabled, all }: enabled ++ extraPhpExtensions all;
             extraConfig = extraPhpIni;
           };
+
+          # `symfony` shim silencing the "PHP version selection is overridden
+          # by SYMFONY_CLI_PHP_BINARY_PATH" notice, since this lib always sets
+          # that variable. It delegates to the next `symfony` on PATH, so it
+          # does nothing (exit 127) if the consumer has no symfony-cli at all.
+          #
+          # bashOptions is empty on purpose: the script reads the exit code of
+          # the real binary through PIPESTATUS, which `set -e`/`pipefail` would
+          # short-circuit whenever grep filters every line out (exit 1).
+          symfonyQuiet = pkgs.writeShellApplication {
+            name = "symfony";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.gnugrep
+            ];
+            bashOptions = [ ];
+            text = builtins.readFile ./symfony-quiet.sh;
+          };
         in
         pkgs.mkShell {
           packages = [
             phpEnv
             phpEnv.packages.composer
+            symfonyQuiet
           ]
           ++ extraPackages;
 

@@ -111,6 +111,16 @@ project can override a handful of directives (e.g. `xdebug.mode`, `memory_limit`
 whole ini block. No opt-in needed: just drop a `php.ini` next to the project's `flake.nix` and enter the
 shell.
 
+## Quiet `symfony` shim
+
+The shell always sets `SYMFONY_CLI_PHP_BINARY_PATH` (so the Symfony CLI uses the shell's PHP), and
+`symfony-cli` unconditionally prints `PHP version selection is overridden by SYMFONY_CLI_PHP_BINARY_PATH`
+on stderr when it is set, with no flag to silence it. The shell therefore puts a small `symfony` shim
+first on `PATH`: it runs the **next** `symfony` found on `PATH` (the consumer's own `symfony-cli`, from
+`extraPackages` or installed system-wide), drops that single line from stderr, and otherwise stays
+transparent (arguments, stdout, exit code). It works from non-interactive subshells too (e.g. Makefile
+recipes). If there is no other `symfony` on `PATH`, it exits with status 127.
+
 ## `lib.mkDevShell` parameters
 
 | Name                 | Role                                                                                             | Default                                                |
@@ -119,7 +129,7 @@ shell.
 | `php`                | PHP derivation to use, e.g. `pkgs.php84` (required)                                              | —                                                      |
 | `extraPhpExtensions` | Function `all: [...]` returning extra PHP extensions to enable, on top of nixpkgs' defaults      | `all: [ ]`                                             |
 | `extraPhpIni`        | Raw `php.ini` directives, applied as-is (full override, not merged)                              | `date.timezone = Europe/Paris` + `memory_limit = 512M` |
-| `extraPackages`      | Extra packages added to the shell, appended after `[ php composer ]`                             | `[ ]`                                                  |
+| `extraPackages`      | Extra packages added to the shell, appended after `[ php composer symfony-shim ]`                | `[ ]`                                                  |
 | `extraEnv`           | Extra static env vars, merged with the standard ones (`SYMFONY_CLI_PHP_BINARY_PATH` always wins) | `{ }`                                                  |
 | `extraShellHook`     | Extra shell hook, appended after the standard version banner                                     | `""`                                                   |
 
