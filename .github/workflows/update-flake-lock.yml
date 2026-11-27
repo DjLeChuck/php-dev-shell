@@ -1,0 +1,96 @@
+name: Update flake.lock
+
+# Bumps the single nixpkgs pin shared by every consumer project, through a
+# dedicated pull request. The PR is only opened when every shell builds, and its
+# description carries the closure diff. If a guaranteed PHP major has vanished
+# from nixpkgs, `nix flake check` fails here, no PR is opened, and an issue is
+# raised so the projects concerned can move to fossar/nix-phps.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      # Snapshot of the current revision, to diff closures against afterwards.
+      - name: Keep the current revision
+        run: cp -r "$GITHUB_WORKSPACE" "$RUNNER_TEMP/before"
+
+      - name: Update nixpkgs
+        id: update
+        run: |
+          nix flake update nixpkgs 2>&1 | tee "$RUNNER_TEMP/update.log"
+          if git diff --quiet flake.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Fails when a PHP major listed in `guaranteedPhp` is gone from nixpkgs.
+      - name: Build every shell
+        if: steps.update.outputs.changed == 'true'
+        run: nix flake check --print-build-logs
+
+      - name: Closure diff
+        if: steps.update.outputs.changed == 'true'
+        run: scripts/closure-diff.sh "path:$RUNNER_TEMP/before" "path:." > "$RUNNER_TEMP/closure-diff.md"
+
+      - name: Write the pull request description
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          {
+            echo "Automated bump of the shared nixpkgs pin."
+            echo
+            echo "Every shell in \`checks\` builds on Linux. Merge, then run"
+            echo "\`nix flake update php-dev-shell\` in the consumer projects."
+            echo
+            echo "## Lock changes"
+            echo
+            echo '```'
+            grep -vE '^warning:' "$RUNNER_TEMP/update.log" || true
+            echo '```'
+            echo
+            echo "## Closure diff"
+            echo
+            cat "$RUNNER_TEMP/closure-diff.md"
+          } > "$RUNNER_TEMP/pr-body.md"
+
+      # A PR opened with the default GITHUB_TOKEN does not trigger other
+      # workflows (so no `ci.yml` run, hence no macOS check). Set the
+      # UPDATE_FLAKE_LOCK_TOKEN secret (a PAT or app token) to get them.
+      - name: Open the pull request
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.UPDATE_FLAKE_LOCK_TOKEN || github.token }}
+          branch: automation/update-flake-lock
+          delete-branch: true
+          commit-message: "chore: bump nixpkgs"
+          title: "chore: bump nixpkgs"
+          body-path: ${{ runner.temp }}/pr-body.md
+
+      - name: Raise an issue when the bump fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The nixpkgs bump failed"
+          if [ -z "$(gh issue list --state open --search "$title in:title" --json number --jq '.[]')" ]; then
+            gh issue create --title "$title" --body "The scheduled nixpkgs bump failed: $RUN_URL
+
+          A common cause is a PHP major (see \`guaranteedPhp\` in \`flake.nix\`) removed
+          from nixpkgs. In that case, move the projects still using it to
+          fossar/nix-phps, then drop the version from the list."
+          fi
