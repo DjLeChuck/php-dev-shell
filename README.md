@@ -5,11 +5,14 @@ A generic, reusable [Nix flake](https://nixos.wiki/wiki/Flakes) input providing 
 + Composer dev shell, meant to be consumed by any PHP project via its own `flake.nix`.
 
 The point of centralizing this in one repository is that a change made here — say, tweaking a default `php.ini`
-setting — can be pulled into every consumer project with a single `nix flake lock --update-input php-dev-shell`, instead
+setting — can be pulled into every consumer project with a single `nix flake update php-dev-shell`, instead
 of editing each project's `flake.nix` by hand.
 
 No PHP version, extension, or package is imposed by default: everything is provided by the consuming project through
 `lib.mkDevShell`.
+
+This repository is also the **single source of truth for the `nixpkgs` revision**: consumers do not pin their own
+(see [One nixpkgs pin for everyone](#one-nixpkgs-pin-for-everyone)).
 
 ## Usage
 
@@ -20,11 +23,9 @@ Minimal example — just pick a PHP version:
   description = "my-project dev shell (PHP 8.4)";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-    php-dev-shell = {
-      url = "github:DjLeChuck/php-dev-shell";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    php-dev-shell.url = "github:DjLeChuck/php-dev-shell";
+    # No nixpkgs URL of its own: the revision is the one pinned by php-dev-shell.
+    nixpkgs.follows = "php-dev-shell/nixpkgs";
   };
 
   outputs =
@@ -55,9 +56,9 @@ Minimal example — just pick a PHP version:
 }
 ```
 
-`inputs.nixpkgs.follows = "nixpkgs"` should always be kept: without it, the consumer's
-`flake.lock` would end up with two distinct `nixpkgs` pins (extra weight, risk of drift), with no benefit since the
-`pkgs` actually used by `mkDevShell` is always the consumer's own.
+`nixpkgs.follows = "php-dev-shell/nixpkgs"` should always be kept, and `php-dev-shell` must **not** get an
+`inputs.nixpkgs.follows` of its own: that is what keeps a single `nixpkgs` in the consumer's `flake.lock`, shared
+with every other project built the same way.
 
 Advanced example, using every extension point:
 
@@ -133,11 +134,39 @@ recipes). If there is no other `symfony` on `PATH`, it exits with status 127.
 | `extraEnv`           | Extra static env vars, merged with the standard ones (`SYMFONY_CLI_PHP_BINARY_PATH` always wins) | `{ }`                                                  |
 | `extraShellHook`     | Extra shell hook, appended after the standard version banner                                     | `""`                                                   |
 
+## One nixpkgs pin for everyone
+
+Each project's `flake.lock` freezes the revision of `nixpkgs` it was last locked with. When every project declares its
+own `nixpkgs.url`, those revisions drift apart over time, and the Nix store ends up with several copies of the same
+PHP major (e.g. 8.4.23 to 8.4.28) and of Composer.
+
+With `nixpkgs.follows = "php-dev-shell/nixpkgs"`, the revision comes from this repository's `flake.lock`. The PHP
+patch version is then the same everywhere, and two projects on the same PHP major share the same derivation in the
+store.
+
+The channel (`nixos-26.05`) is set once, in this repository's `flake.nix`. Moving to another release is a single
+change here, followed by an update in each project.
+
+The pin is only synchronized **when a project's lock is updated**: a project keeps the `php-dev-shell` revision (hence
+the `nixpkgs` revision) it last locked until you update it.
+
 ## Updating a consumer project
 
 ```sh
-nix flake lock --update-input php-dev-shell
+nix flake update php-dev-shell
 ```
+
+This refreshes both `php-dev-shell` and the `nixpkgs` revision it carries (`nixpkgs` follows it, so it needs no
+separate update).
+
+### Bumping the pin (this repository)
+
+```sh
+nix flake update nixpkgs
+nix flake check
+```
+
+Commit the new `flake.lock`, then update the consumer projects.
 
 ## Developing on this repo
 
