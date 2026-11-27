@@ -178,6 +178,31 @@ scripts/migration-report.py --apply --update-lock ~/dev/php/matterbot ~/dev/php/
 Projects that inherit their `nixpkgs` from another flake (e.g. through `lib/Akkalia`) need no change of their own:
 migrate the upstream flake first, then run `nix flake update <upstream>` in each of them.
 
+## Update policy
+
+The pin is bumped **weekly** (Mondays) by `.github/workflows/update-flake-lock.yml`, through a dedicated pull request:
+
+- the workflow runs `nix flake update nixpkgs`, then `nix flake check`, which builds one dev shell per PHP major
+  listed in `guaranteedPhp` (`flake.nix`). The PR is opened only if everything builds;
+- the PR description carries the lock change and the closure diff of each shell
+  (`scripts/closure-diff.sh`, based on `nix store diff-closures`);
+- if a guaranteed PHP major has been removed from nixpkgs, the check fails, no PR is opened and an issue is raised:
+  move the projects still using that version to [fossar/nix-phps](https://github.com/fossar/nix-phps), then drop the
+  version from `guaranteedPhp`. Add a version there when a project starts using it.
+
+`.github/workflows/ci.yml` runs `nix flake check` on Linux and macOS for every PR and push to `main`.
+
+Setup on the GitHub repository:
+
+- *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*, otherwise the bump PR
+  cannot be created.
+- A PR opened with the default `GITHUB_TOKEN` does not trigger other workflows, so `ci.yml` (hence the macOS check)
+  does not run on it. To get that, create a personal access token or app token able to open PRs and store it as the
+  `UPDATE_FLAKE_LOCK_TOKEN` secret; the workflow uses it automatically.
+- Mark the `CI` checks as required in the `main` branch protection to make "all shells build" a merge condition.
+
+After merging a bump, update the consumer projects with `nix flake update php-dev-shell`.
+
 ## Updating a consumer project
 
 ```sh
