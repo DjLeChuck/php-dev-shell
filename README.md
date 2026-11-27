@@ -203,6 +203,42 @@ Setup on the GitHub repository:
 
 After merging a bump, update the consumer projects with `nix flake update php-dev-shell`.
 
+## Machine settings
+
+The store only shrinks if old closures stop being referenced. Recommended setup (NixOS options, not a hand-edited
+`nix.conf`):
+
+```nix
+# Daily GC. `nh clean` keeps the 3 latest generations and anything younger than
+# 3 days. It conflicts with nix.gc.automatic, so use one or the other.
+programs.nh.clean = {
+  enable = true;
+  dates = "daily";
+  extraArgs = "--keep 3 --keep-since 3d";
+};
+
+# Hardlinks identical files across store paths. Equivalent to
+# `auto-optimise-store = true`, but run as a daily job rather than on every write.
+nix.optimise.automatic = true;
+```
+
+### `.direnv` and GC roots
+
+nix-direnv registers each project's dev shell as a GC root in its `.direnv` directory, and the GC never collects what a
+root references. After a bump, a project keeps its **previous** PHP and Composer in the store until its `.direnv` is
+rebuilt.
+
+- A project that is still in use rebuilds it by itself the next time you enter it (nix-direnv notices the new
+  `flake.lock`), or immediately with `direnv reload`.
+- For a dormant project, delete its `.direnv`: it is recreated the next time you enter the project, and its
+  dependencies become collectable at the next GC.
+
+  ```sh
+  rm -rf ~/dev/old-project/.direnv
+  ```
+
+- `nix store gc --dry-run` shows how much the next GC would delete.
+
 ## Updating a consumer project
 
 ```sh
