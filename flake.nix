@@ -16,6 +16,18 @@
       ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems f;
 
+      # PHP majors that consumer projects rely on. Each one gets a `checks`
+      # entry building its default shell, so that when nixpkgs drops one of them
+      # the nixpkgs bump fails here (instead of in a consumer project) and the
+      # consumers concerned can move to fossar/nix-phps. Add a version when a
+      # project starts using it; remove it once no project does.
+      guaranteedPhp = [
+        "php82"
+        "php83"
+        "php84"
+        "php85"
+      ];
+
       mkDevShell =
         {
           pkgs,
@@ -97,6 +109,22 @@
     in
     {
       lib.mkDevShell = mkDevShell;
+
+      # One shell per guaranteed PHP major, built by `nix flake check` and CI. A
+      # missing attribute fails the evaluation, which is the alert we want.
+      checks = forEachSystem (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        nixpkgs.lib.genAttrs guaranteedPhp (
+          attr:
+          mkDevShell {
+            inherit pkgs;
+            php = pkgs.${attr};
+          }
+        )
+      );
 
       # Self-test devShells: `default` is trivial, `smoke-test` exercises the
       # whole API surface (including an extraPhpIni override) so that
