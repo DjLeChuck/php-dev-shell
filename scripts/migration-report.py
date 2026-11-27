@@ -9,6 +9,7 @@ to a temporary directory, where the build test runs.
 
 Usage:
     scripts/migration-report.py [options] PROJECT_DIR...
+    scripts/migration-report.py --apply [--update-lock] PROJECT_DIR...
 
 Options:
     --scan DIR       also take every direct subdirectory of DIR that has a flake.nix
@@ -17,6 +18,13 @@ Options:
     --no-build       skip the build test (detection and proposed change only)
     --diff           append the proposed flake.nix diff of each project
     --output FILE    write the report to FILE as well as to stdout
+    --apply          actually rewrite flake.nix of the projects given (explicit
+                     paths only, no --scan). Refuses a project whose flake.nix or
+                     flake.lock has uncommitted changes, and only writes after a
+                     successful build test. Never commits.
+    --update-lock    with --apply: also run `nix flake update php-dev-shell` in
+                     each applied project. Refused unless the pushed GitHub HEAD
+                     equals the local checkout, since the lock fetches from GitHub.
 """
 
 import argparse
@@ -241,6 +249,59 @@ def build_test(new_text: str, project: Path, dev_shell: Path, system: str):
         return True, f"PHP {php.group(1) if php else '?'} / Composer {comp.group(1) if comp else '?'}"
 
 
+# --------------------------------------------------------------------- apply
+
+
+def git_dirty(project: Path):
+    """True when flake.nix / flake.lock have uncommitted changes (or aren't in git)."""
+    top = run(["git", "-C", str(project), "rev-parse", "--is-inside-work-tree"])
+    if top.returncode != 0:
+        return True
+    st = run(["git", "-C", str(project), "status", "--porcelain", "--", "flake.nix", "flake.lock"])
+    return bool(st.stdout.strip())
+
+
+def remote_matches_local(dev_shell: Path):
+    local = run(["git", "-C", str(dev_shell), "rev-parse", "HEAD"]).stdout.strip()
+    remote = run(["git", "ls-remote", "https://github.com/DjLeChuck/php-dev-shell.git", "HEAD"]).stdout.split()
+    return bool(local) and bool(remote) and remote[0] == local
+
+
+def apply_rows(rows, args):
+    """Write the proposed flake.nix of each eligible project. Returns result lines."""
+    results = []
+    if args.update_lock and not remote_matches_local(Path(args.dev_shell)):
+        sys.exit(
+            "--update-lock refused: GitHub's php-dev-shell HEAD differs from the local "
+            "checkout (push first), so the lock would pick up a stale pin."
+        )
+    for r in rows:
+        name = r["name"]
+        if r["kind"] not in ("direct", "plain") or not r["new_text"]:
+            results.append(f"- {name} : ignoré ({KIND_LABEL[r['kind']]}, {r['action']})")
+            continue
+        if r["build"].startswith("ÉCHEC"):
+            results.append(f"- {name} : **non appliqué**, le build de test a échoué")
+            continue
+        project = Path(r["path"])
+        if git_dirty(project):
+            results.append(
+                f"- {name} : **non appliqué**, flake.nix/flake.lock modifiés non commités "
+                "(ou projet hors git)"
+            )
+            continue
+        (project / "flake.nix").write_text(r["new_text"])
+        line = f"- {name} : flake.nix modifié"
+        if args.update_lock:
+            up = run(["nix", "flake", "update", "php-dev-shell"], cwd=project)
+            line += (
+                ", lock mis à jour" if up.returncode == 0
+                else f", **échec de la mise à jour du lock** : {up.stderr.strip()[-200:]}"
+            )
+        results.append(line)
+    return results
+
+
 # -------------------------------------------------------------------- report
 
 KIND_LABEL = {
@@ -271,6 +332,7 @@ def analyse(project: Path, args, available, system):
         "build": "—",
         "warnings": [],
         "diff": "",
+        "new_text": None,
     }
 
     # PHP availability / consistency
@@ -323,6 +385,7 @@ def analyse(project: Path, args, available, system):
         if kind == "direct"
         else "ajouter l'input php-dev-shell + `nixpkgs.follows` (à terme : passer à mkDevShell)"
     )
+    row["new_text"] = new
     row["diff"] = "".join(
         difflib.unified_diff(
             text.splitlines(True), new.splitlines(True),
@@ -340,7 +403,9 @@ def render(rows, pin, available, args):
     out.append("# Rapport de migration vers le pin nixpkgs partagé\n")
     out.append(f"- Pin cible : nixpkgs `{pin['rev']}` ({pin['date']}) via `{args.dev_shell}`")
     out.append(f"- Versions PHP fournies : {', '.join(available)}")
-    out.append("- Mode : **rapport seul**, aucun projet n'est modifié\n")
+    out.append("- Mode : "
+               + ("**application** sur les projets désignés" if args.apply else "**rapport seul**, aucun projet n'est modifié")
+               + "\n")
 
     counts = {}
     for r in rows:
@@ -395,8 +460,17 @@ def main():
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--diff", action="store_true")
     ap.add_argument("--output")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--update-lock", action="store_true")
     args = ap.parse_args()
     args.dev_shell = str(Path(args.dev_shell).resolve())
+
+    if args.apply and args.scan:
+        sys.exit("--apply needs explicit project paths, not --scan")
+    if args.update_lock and not args.apply:
+        sys.exit("--update-lock only makes sense with --apply")
+    if args.apply and not args.projects:
+        sys.exit("--apply needs at least one explicit project path")
 
     paths = [Path(p).resolve() for p in args.projects]
     if args.scan:
@@ -416,6 +490,8 @@ def main():
         rows.append(analyse(p, args, available, system))
 
     report = render(rows, pin, available, args)
+    if args.apply:
+        report += "\n## Application\n\n" + "\n".join(apply_rows(rows, args)) + "\n"
     print(report)
     if args.output:
         Path(args.output).write_text(report)
