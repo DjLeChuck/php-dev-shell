@@ -150,6 +150,24 @@ change here, followed by an update in each project.
 The pin is only synchronized **when a project's lock is updated**: a project keeps the `php-dev-shell` revision (hence
 the `nixpkgs` revision) it last locked until you update it.
 
+## Migrating existing projects
+
+`scripts/migration-report.py` is a **report-only** helper: it never modifies a project. For each project given (or
+found with `--scan DIR`), it detects how the flake gets its `nixpkgs` and which PHP version it uses, computes the
+minimal change needed to follow `php-dev-shell/nixpkgs`, and checks that the result still builds, on a temporary copy
+of the `flake.nix` and against this checkout.
+
+```sh
+scripts/migration-report.py --scan ~/dev/php ~/dev/php/shplatform/lib/Akkalia --diff
+```
+
+Options: `--no-build` (detection only), `--diff` (show the proposed `flake.nix` changes), `--output FILE`,
+`--dev-shell PATH` (checkout to build against). It also warns when a flake's PHP does not satisfy `composer.json`
+or when a required PHP major is missing from nixpkgs.
+
+Projects that inherit their `nixpkgs` from another flake (e.g. through `lib/Akkalia`) need no change of their own:
+migrate the upstream flake first, then run `nix flake update <upstream>` in each of them.
+
 ## Updating a consumer project
 
 ```sh
