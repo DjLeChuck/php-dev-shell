@@ -2,7 +2,7 @@
   description = "Generic, reusable Nix dev shell for PHP projects (per-project PHP version, extensions, packages and shell config)";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   };
 
   outputs =
@@ -22,10 +22,10 @@
       # consumers concerned can move to fossar/nix-phps. Add a version when a
       # project starts using it; remove it once no project does.
       guaranteedPhp = [
-        "php82"
         "php83"
         "php84"
         "php85"
+        "php86"
       ];
 
       mkDevShell =

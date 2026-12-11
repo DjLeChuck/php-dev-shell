@@ -144,7 +144,7 @@ With `nixpkgs.follows = "php-dev-shell/nixpkgs"`, the revision comes from this r
 patch version is then the same everywhere, and two projects on the same PHP major share the same derivation in the
 store.
 
-The channel (`nixos-26.05`) is set once, in this repository's `flake.nix`. Moving to another release is a single
+The channel (`nixos-26.11`) is set once, in this repository's `flake.nix`. Moving to another release is a single
 change here, followed by an update in each project.
 
 The pin is only synchronized **when a project's lock is updated**: a project keeps the `php-dev-shell` revision (hence
